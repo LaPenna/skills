@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+LOCAL_DENY="$REPO_ROOT/.githooks/deny-patterns.local"
+
+# Check added lines in staged diff for accidental personal info
+ADDED="$(git diff --cached -U0 -- . ':!.githooks/pre-commit' | grep -E '^\+[^+]' || true)"
+[[ -z "$ADDED" ]] && exit 0
+
+FAILED=0
+
+# Generic local home paths (ignoring placeholder examples like /home/user or /home/<user>)
+if echo "$ADDED" | grep -E '/home/[a-zA-Z0-9._-]+/' | grep -vqE '/home/(user|username|example|<[^>]+>)/'; then
+  echo "pre-commit: staged diff appears to contain a local /home/<user>/ path." >&2
+  FAILED=1
+fi
+
+# Personal Gmail addresses
+if echo "$ADDED" | grep -qiE '[a-zA-Z0-9._%+-]+@gmail\.com'; then
+  echo "pre-commit: staged diff appears to contain a @gmail.com address." >&2
+  FAILED=1
+fi
+
+# Optional repo-local patterns (gitignored)
+if [[ -f "$LOCAL_DENY" ]]; then
+  while IFS= read -r pattern || [[ -n "$pattern" ]]; do
+    [[ -z "$pattern" || "$pattern" == \#* ]] && continue
+    if echo "$ADDED" | grep -qE "$pattern"; then
+      echo "pre-commit: staged diff matched local deny pattern." >&2
+      FAILED=1
+    fi
+  done < "$LOCAL_DENY"
+fi
+
+if [[ "$FAILED" -ne 0 ]]; then
+  echo "Commit aborted. Review your staged diff (git diff --cached) or bypass with --no-verify if intentional." >&2
+  exit 1
+fi
